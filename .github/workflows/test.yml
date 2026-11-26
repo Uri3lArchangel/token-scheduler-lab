@@ -1,0 +1,13 @@
+name: Scheduler simulation checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+      - run: python3 scheduler.py --seed 73 --count 240 --profile burst
