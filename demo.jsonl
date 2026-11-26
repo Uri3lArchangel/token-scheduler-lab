@@ -1,0 +1,4 @@
+{"id":"long","arrival_ms":0,"prompt_tokens":120,"output_tokens":24}
+{"id":"small-a","arrival_ms":1,"prompt_tokens":12,"output_tokens":6}
+{"id":"small-b","arrival_ms":1,"prompt_tokens":15,"output_tokens":10}
+{"id":"late","arrival_ms":8,"prompt_tokens":24,"output_tokens":5}
