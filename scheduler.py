@@ -251,12 +251,12 @@ def quantile(vals, fraction):
     return sorted(vals)[math.ceil(len(vals) * fraction) - 1] if vals else None
 
 
-def summary(sim):
+def summary(sim, ttft_slo_ms=None, end_to_end_slo_ms=None):
     done = [s for s in sim.results if s.finish_ms is not None]
     rejects = Counter(s.reject_reason for s in sim.results if s.reject_reason)
     ttft = [s.first_ms - s.request.arrival_ms for s in done]
     latency = [s.finish_ms - s.request.arrival_ms for s in done]
-    return {
+    report = {
         "completed": len(done),
         "rejected": sum(rejects.values()),
         "rejection_reasons": dict(sorted(rejects.items())),
@@ -272,8 +272,28 @@ def summary(sim):
         "work": dict(sim.work),
     }
 
+    if ttft_slo_ms is not None or end_to_end_slo_ms is not None:
+        met = sum(
+            (ttft_slo_ms is None or first <= ttft_slo_ms)
+            and (end_to_end_slo_ms is None or end <= end_to_end_slo_ms)
+            for first, end in zip(ttft, latency, strict=True)
+        )
+        report["slo"] = {
+            "met": met,
+            "completed_but_missed": len(done) - met,
+            "fraction_of_all_requests": round(met / len(sim.results), 6),
+            "goodput_requests_per_sim_second": round(1000 * met / sim.horizon_ms, 3)
+            if sim.horizon_ms else 0.0,
+        }
+    return report
 
-def compare(requests, config, detail=False):
+
+def compare(requests, config, detail=False, *, ttft_slo_ms=None, end_to_end_slo_ms=None):
+    for name, budget in (("ttft_slo_ms", ttft_slo_ms),
+                         ("end_to_end_slo_ms", end_to_end_slo_ms)):
+        if budget is not None and (type(budget) is not int or budget < 1):
+            raise ValueError(f"{name} must be a positive integer")
+
     a, b = (simulate(requests, config, p) for p in ("fifo", "decode-first"))
     common = [
         (x, y) for x, y in zip(a.results, b.results, strict=True)
@@ -283,8 +303,8 @@ def compare(requests, config, detail=False):
         "model": "synthetic-discrete-event-v1",
         "requests": len(a.results),
         "config": vars(config),
-        "fifo": summary(a),
-        "decode_first": summary(b),
+        "fifo": summary(a, ttft_slo_ms, end_to_end_slo_ms),
+        "decode_first": summary(b, ttft_slo_ms, end_to_end_slo_ms),
         "paired": {
             "completed_by_both": len(common),
             "ttft_delta_decode_first_minus_fifo_ms_p50": quantile(
@@ -295,6 +315,9 @@ def compare(requests, config, detail=False):
             ),
         },
     }
+    if ttft_slo_ms is not None or end_to_end_slo_ms is not None:
+        output["slo_thresholds_ms"] = {"time_to_first_token": ttft_slo_ms,
+                                       "end_to_end": end_to_end_slo_ms}
     if detail:
         output["per_request"] = [
             {
@@ -324,6 +347,8 @@ def main(argv=None):
     parser.add_argument("--count", type=int, default=240)
     parser.add_argument("--profile", choices=["steady", "burst"], default="burst")
     parser.add_argument("--detail", action="store_true", help="include individual request outcomes")
+    parser.add_argument("--ttft-slo-ms", type=int, help="maximum time to first token (inclusive)")
+    parser.add_argument("--end-to-end-slo-ms", type=int, help="maximum end-to-end latency (inclusive)")
     for name, default in vars(Config()).items():
         parser.add_argument("--" + name.replace("_", "-"), type=int, default=default)
     args = parser.parse_args(argv)
@@ -332,7 +357,8 @@ def main(argv=None):
     try:
         config = Config(**{name: getattr(args, name) for name in vars(Config())})
         rows = from_jsonl(args.trace) if args.trace else workload(args.seed, args.count, args.profile)
-        report = compare(rows, config, args.detail)
+        report = compare(rows, config, args.detail, ttft_slo_ms=args.ttft_slo_ms,
+                         end_to_end_slo_ms=args.end_to_end_slo_ms)
         report["input"] = (
             {"kind": "jsonl"}
             if args.trace

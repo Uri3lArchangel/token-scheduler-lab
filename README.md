@@ -11,6 +11,7 @@ python3 scheduler.py --profile steady --seed 73 --count 240
 python3 scheduler.py --profile burst --seed 73 --count 240
 python3 scheduler.py --profile burst --seed 73 --count 240 --kv-tokens 2000
 python3 scheduler.py --trace demo.jsonl --detail
+python3 scheduler.py --trace demo.jsonl --ttft-slo-ms 15 --end-to-end-slo-ms 80
 python3 -m unittest -v
 ```
 
@@ -22,7 +23,7 @@ The CLI prints deterministic JSON. A trace is one object per line, with a unique
 - **Decode-first:** spend this iteration's budget on ready decodes first, then round-robin prompt chunks. If the waiting head cannot reserve capacity, look ahead a bounded number of requests and admit a fitting candidate. An older blocked request may be bypassed no more than its configured limit.
 - **Backpressure:** arrivals observed at an iteration boundary enter a bounded waiting queue before admissions. Queue overflow and oversized reservations have distinct reject reasons. Active slots and the sum of reserved prompt plus requested output tokens are capped. Reservations are deliberately conservative and released only on completion. Newly prefilled requests cannot decode until a later iteration.
 - **Synthetic clock:** a batch takes `1 + ceil(prefill_tokens / 32) + ceil(decode_tokens / 8)` simulated ms. Idle time advances directly to the next arrival. A completed request's first token and finish are recorded at the corresponding batch boundary. No real wall-clock rates are implied.
-- **Metrics:** nearest-rank p50/p95 time to first token (TTFT) and end-to-end latency include queueing, and are computed only over completions. The report includes rejections, output-token throughput over first arrival to drain, peak resource use, and p50 paired deltas over the **same** requests completed by both policies. Missing latency populations report `null`.
+- **Metrics:** nearest-rank p50/p95 time to first token (TTFT) and end-to-end latency include queueing, and are computed only over completions. The report includes rejections, output-token throughput over first arrival to drain, peak resource use, and p50 paired deltas over the **same** requests completed by both policies. Missing latency populations report `null`. Optional `--ttft-slo-ms` and `--end-to-end-slo-ms` set inclusive service-level targets. A request counts toward goodput only if it completes and meets every configured target. The report gives the count, its fraction of **all** offered requests (including rejects), and completions meeting the targets per simulated second over the same horizon as throughput. An all-rejected workload has zero goodput, not a perfect score.
 
 ## Reproducible observations
 

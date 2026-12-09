@@ -126,6 +126,40 @@ class CliTests(unittest.TestCase):
         self.assertEqual(output["per_request"][0]["id"], "long")
         self.assertEqual(output["paired"]["completed_by_both"], 4)
 
+    def test_slo_goodput_counts_joint_bounds_and_does_not_hide_rejections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "slo.jsonl"
+            records = [dict(id="ok", arrival_ms=20, prompt_tokens=5, output_tokens=3),
+                       dict(id="rejected", arrival_ms=20, prompt_tokens=99, output_tokens=1)]
+            trace.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+            args = ("--trace", str(trace), "--batch-tokens", "4", "--kv-tokens", "10")
+            passes = self.run_cli(*args, "--ttft-slo-ms", "6", "--end-to-end-slo-ms", "10")
+            self.assertEqual(passes.returncode, 0, passes.stderr)
+            report = json.loads(passes.stdout)
+            self.assertEqual(report["slo_thresholds_ms"], {"time_to_first_token": 6, "end_to_end": 10})
+            for policy in ("fifo", "decode_first"):
+                self.assertEqual(report[policy]["slo"], {
+                    "met": 1, "completed_but_missed": 0, "fraction_of_all_requests": .5,
+                    "goodput_requests_per_sim_second": 100.,
+                })
+            misses = self.run_cli(*args, "--ttft-slo-ms", "6", "--end-to-end-slo-ms", "9")
+            self.assertEqual(misses.returncode, 0, misses.stderr)
+            self.assertEqual(json.loads(misses.stdout)["fifo"]["slo"]["completed_but_missed"], 1)
+
+    def test_slo_goodput_is_zero_without_completions(self):
+        run = compare([Request("big", 20, 100, 1)], Config(kv_tokens=2), ttft_slo_ms=100)
+        self.assertEqual(run["fifo"]["slo"], {
+            "met": 0, "completed_but_missed": 0, "fraction_of_all_requests": 0.,
+            "goodput_requests_per_sim_second": 0.,
+        })
+        self.assertIsNone(run["slo_thresholds_ms"]["end_to_end"])
+
+    def test_invalid_slo_fails_without_partial_output(self):
+        result = self.run_cli("--ttft-slo-ms", "0")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("positive integer", result.stderr)
+
     def test_invalid_trace_and_config_fail_without_partial_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "bad.jsonl"
